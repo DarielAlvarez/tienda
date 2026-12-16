@@ -1555,7 +1555,9 @@ function mostrarEstado(texto, tipo) {
   }
 }
 
+let restaurando = false; /* evita que el guardado automático pise un respaldo recién restaurado */
 function guardarEstado() {
+  if (restaurando) return;
   if (!storageDisponible) {
     mostrarEstado('⚠️ No se puede guardar (almacenamiento bloqueado)', 'error');
     return;
@@ -3239,9 +3241,17 @@ document.getElementById('archivoRespaldo').addEventListener('change', (e) => {
       const d = JSON.parse(r.result);
       if (!d || typeof d !== 'object' || !Array.isArray(d.productos) && !Array.isArray(d.billetes)) throw new Error('formato');
       if (!confirm('¿Restaurar este respaldo?\n\nSe reemplazarán TODOS los datos actuales.')) return;
-      localStorage.setItem(STORAGE_KEY, r.result);
+      restaurando = true;
+      try {
+        localStorage.setItem(STORAGE_KEY, r.result);
+      } catch (errAlm) {
+        restaurando = false;
+        mostrarEstado('⚠️ No se pudo guardar el respaldo (almacenamiento lleno o bloqueado)', 'error');
+        return;
+      }
       location.reload();
     } catch (err) {
+      restaurando = false;
       mostrarEstado('⚠️ El archivo no es un respaldo válido', 'error');
     }
   };
