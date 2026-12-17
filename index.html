@@ -749,6 +749,26 @@
   }
   .prod-restante { color: #fbbf24; }
   .prod-restante.neg { color: #f87171; }
+  .prod-restante { display: flex; align-items: center; gap: 6px; }
+  .prod-foot input.prod-rest-inp {
+    width: 78px; padding: 4px 6px; font-size: 0.9rem; font-weight: 800;
+    text-align: center; color: #fbbf24; background: #0f172a;
+    border: 1px solid #475569; border-radius: 8px; margin: 0;
+    -moz-appearance: textfield;
+  }
+  .prod-foot input.prod-rest-inp::-webkit-outer-spin-button,
+  .prod-foot input.prod-rest-inp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .prod-foot input.prod-rest-inp:focus { border-color: #38bdf8; outline: none; }
+  .prod-restante.neg input.prod-rest-inp { color: #f87171; }
+
+  .hint-existente {
+    display: none; background: #052e16; color: #bbf7d0; border: 1px solid #15803d;
+    border-radius: 8px; padding: 8px 10px; font-size: 0.78rem; line-height: 1.4;
+  }
+  .hint-existente.visible { display: block; }
+
+  @keyframes cambioVista { from { opacity: 0; } to { opacity: 1; } }
+  .vista.cambio { animation: cambioVista 0.18s ease-out; }
   .prod-total { color: #4ade80; }
 
   .vacio {
@@ -1152,6 +1172,10 @@
   <div class="seccion">
     <h2>➕ Agregar producto</h2>
     <div class="form-prod">
+      <select id="prodExistente" aria-label="Producto nuevo o existente">
+        <option value="">🆕 Producto nuevo</option>
+      </select>
+      <div class="hint-existente" id="hintExistente"></div>
       <input type="text" id="nuevoNombre" placeholder="Nombre del producto" maxlength="40" autocomplete="off">
       <div class="aviso-dup" id="avisoDuplicado"></div>
 
@@ -1400,7 +1424,7 @@ function fmtFecha(ts) {
 /* =========================================================
    PESTAÑAS
    ========================================================= */
-function cambiarTab(nombre) {
+function cambiarTab(nombre, dir) {
   document.querySelectorAll('.tab').forEach(t =>
     t.classList.toggle('active', t.dataset.tab === nombre)
   );
@@ -1415,7 +1439,55 @@ function cambiarTab(nombre) {
   if (nombre === 'dinero')    actualizarBalance();
   if (nombre === 'resumen')   renderResumen();
   window.scrollTo({ top: 0, behavior: 'instant' });
+  if (dir) {
+    const v = document.getElementById('vista-' + nombre);
+    if (v) { v.classList.remove('cambio'); void v.offsetWidth; v.classList.add('cambio'); }
+  }
 }
+
+/* ---------- Deslizar el dedo para cambiar de pestaña ---------- */
+const ORDEN_TABS = ['dinero', 'productos', 'prestamos', 'resumen'];
+(function () {
+  let x0 = 0, y0 = 0, t0 = 0, activo = false;
+
+  function bloqueado(el) {
+    while (el && el !== document.body) {
+      if (el.nodeType === 1) {
+        const tag = el.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) return true;
+        if (el.scrollWidth > el.clientWidth + 2) {
+          const ox = getComputedStyle(el).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;   /* listas que se desplazan de lado */
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { activo = false; return; }
+    const t = e.touches[0];
+    /* se ignoran los bordes de la pantalla (gesto "atrás" del sistema) */
+    activo = !bloqueado(e.target) && t.clientX > 24 && t.clientX < window.innerWidth - 24;
+    x0 = t.clientX; y0 = t.clientY; t0 = Date.now();
+  }, { passive: true });
+
+  document.addEventListener('touchend', (e) => {
+    if (!activo) return;
+    activo = false;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - x0, dy = t.clientY - y0;
+    if (Date.now() - t0 > 700) return;
+    if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.5) return;
+    if (window.getSelection && String(window.getSelection()).length > 0) return;
+    const act = document.querySelector('.tab.active');
+    const i = ORDEN_TABS.indexOf(act ? act.dataset.tab : 'dinero');
+    const j = i + (dx < 0 ? 1 : -1);
+    if (i < 0 || j < 0 || j >= ORDEN_TABS.length) return;
+    cambiarTab(ORDEN_TABS[j], dx < 0 ? 'izq' : 'der');
+  }, { passive: true });
+})();
 
 /* =========================================================
    STEPPERS
@@ -2077,7 +2149,83 @@ function actualizarAvisoDuplicado() {
   aviso.classList.add('visible');
 }
 
+function actualizarSelectExistente() {
+  const sel = document.getElementById('prodExistente');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">🆕 Producto nuevo</option>';
+  productos.filter(p => !esVar(p)).forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `➕ Sumar a: ${p.nombre} (quedan ${p.stockInicial - p.vendidos})`;
+    sel.appendChild(opt);
+  });
+  sel.value = productos.some(p => p.id === prev && !esVar(p)) ? prev : '';
+  actualizarFormExistente();
+}
+
+function actualizarHintExistente() {
+  const sel  = document.getElementById('prodExistente');
+  const hint = document.getElementById('hintExistente');
+  if (!sel || !hint) return;
+  Array.from(sel.options).forEach(o => {
+    const q = productos.find(x => x.id === o.value);
+    if (q) o.textContent = `➕ Sumar a: ${q.nombre} (quedan ${q.stockInicial - q.vendidos})`;
+  });
+  const p = productos.find(x => x.id === sel.value);
+  if (!p) { hint.classList.remove('visible'); hint.textContent = ''; return; }
+  const rest = p.stockInicial - p.vendidos;
+  const cant = Math.max(0, parseInt(document.getElementById('nuevoStock').value, 10) || 0);
+  let t = `${p.nombre}: inicio ${p.stockInicial} · vendidos ${p.vendidos} · restante ${rest}`;
+  if (cant > 0) t += ` → con +${cant} quedarían ${rest + cant}`;
+  hint.textContent = t;
+  hint.classList.add('visible');
+}
+
+function actualizarFormExistente() {
+  const sel = document.getElementById('prodExistente');
+  if (!sel) return;
+  const ex = !!productos.find(x => x.id === sel.value);
+  const chkVar = document.getElementById('nuevoVariable');
+  const lblVar = chkVar.closest('label');
+
+  document.getElementById('nuevoNombre').style.display = ex ? 'none' : '';
+  document.getElementById('nuevoPrecio').style.display = ex ? 'none' : '';
+  if (lblVar) lblVar.style.display = ex ? 'none' : '';
+  document.getElementById('nuevoStock').placeholder = ex ? 'Cantidad que entró' : 'Stock inicio';
+  document.querySelector('#vista-productos .btn-agregar').textContent = ex ? 'Añadir al stock' : 'Agregar producto';
+
+  if (ex) {
+    chkVar.checked = false;
+    document.getElementById('filaPrecioStock').style.display = 'flex';
+    document.getElementById('hintEtiqueta').style.display = 'none';
+    document.getElementById('avisoDuplicado').classList.remove('visible');
+  } else {
+    actualizarAvisoDuplicado();
+  }
+  actualizarHintExistente();
+}
+
+function agregarStockExistente() {
+  const sel = document.getElementById('prodExistente');
+  const p = productos.find(x => x.id === sel.value);
+  if (!p || esVar(p)) { actualizarSelectExistente(); return; }
+  const stockEl = document.getElementById('nuevoStock');
+  const cant = Math.max(0, parseInt(stockEl.value, 10) || 0);
+  if (cant <= 0) {
+    stockEl.focus();
+    mostrarEstado('⚠️ Escribe cuántas unidades entraron', 'error');
+    return;
+  }
+  p.stockInicial += cant;
+  stockEl.value = '';
+  renderProductos();
+  guardarEstado();
+  mostrarEstado(`✅ +${cant} a "${p.nombre}" · ahora quedan ${p.stockInicial - p.vendidos}`, 'ok');
+}
+
 function agregarProducto() {
+  if (document.getElementById('prodExistente').value) { agregarStockExistente(); return; }
   const nombreEl = document.getElementById('nuevoNombre');
   const precioEl = document.getElementById('nuevoPrecio');
   const stockEl  = document.getElementById('nuevoStock');
@@ -2265,6 +2413,7 @@ function renderProductos() {
 
   actualizarTotalesProductos();
   actualizarSelectProductos();
+  actualizarSelectExistente();
 }
 
 function badgeEstadoHTML(p) {
@@ -2462,7 +2611,9 @@ function crearTarjetaProducto(p) {
       </div>
     </div>
     <div class="prod-foot">
-      <span class="prod-restante">Restante: 0</span>
+      <span class="prod-restante">Restante:
+        <input type="number" class="prod-rest-inp" inputmode="numeric" step="1" placeholder="0" aria-label="Restante">
+      </span>
       <span class="prod-total">$0</span>
     </div>
   `;
@@ -2480,6 +2631,26 @@ function crearTarjetaProducto(p) {
   inpPrecio.addEventListener('focus', () => inpPrecio.select());
   inpStock.addEventListener('focus', () => inpStock.select());
   inpVendidos.addEventListener('focus', () => inpVendidos.select());
+
+  /* Restante editable: al escribirlo se recalcula Vendidos = Inicio − Restante */
+  const inpRest = card.querySelector('.prod-rest-inp');
+  inpRest.addEventListener('focus', () => inpRest.select());
+  inpRest.addEventListener('input', () => {
+    const r = parseInt(inpRest.value, 10);
+    if (isNaN(r)) return;
+    p.vendidos = Math.max(0, p.stockInicial - r);
+    inpVendidos.value = p.vendidos === 0 ? '' : p.vendidos;
+    actualizarFila(card, p, true);
+    actualizarTotalesProductos();
+    guardarEstadoDebounced();
+  });
+  inpRest.addEventListener('blur', () => {
+    const r = parseInt(inpRest.value, 10);
+    if (!isNaN(r) && r > p.stockInicial) {
+      mostrarEstado(`⚠️ El restante no puede ser mayor que el inicio (${p.stockInicial}). Si entró más mercancía, usa «Agregar producto» y elige este producto.`, 'error');
+    }
+    actualizarFila(card, p);
+  });
 
   inpPrecio.addEventListener('input', () => {
     p.precio = Math.max(0, parseInt(inpPrecio.value, 10) || 0);
@@ -2523,12 +2694,16 @@ function crearTarjetaProducto(p) {
   return card;
 }
 
-function actualizarFila(card, p) {
+function actualizarFila(card, p, saltarRest) {
   const restante = p.stockInicial - p.vendidos;
   const total    = p.precio * p.vendidos;
 
   const elRest = card.querySelector('.prod-restante');
-  if (elRest) {
+  const inpR   = card.querySelector('.prod-rest-inp');
+  if (elRest && inpR) {
+    if (!saltarRest) inpR.value = restante;
+    elRest.classList.toggle('neg', restante < 0);
+  } else if (elRest) {
     elRest.textContent = 'Restante: ' + restante;
     elRest.classList.toggle('neg', restante < 0);
   }
@@ -2556,6 +2731,7 @@ function actualizarFila(card, p) {
 }
 
 function actualizarTotalesProductos() {
+  actualizarHintExistente();
   let totalDinero = 0;
   let totalUnid   = 0;
 
@@ -3278,6 +3454,11 @@ document.getElementById('nuevoVariable').addEventListener('change', (e) => {
 });
 
 document.getElementById('nuevoNombre').addEventListener('input', actualizarAvisoDuplicado);
+document.getElementById('prodExistente').addEventListener('change', () => {
+  actualizarFormExistente();
+  if (document.getElementById('prodExistente').value) document.getElementById('nuevoStock').focus();
+});
+document.getElementById('nuevoStock').addEventListener('input', actualizarHintExistente);
 
 ['nuevoNombre', 'nuevoPrecio', 'nuevoStock'].forEach(id => {
   document.getElementById(id).addEventListener('keydown', e => {
